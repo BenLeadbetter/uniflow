@@ -120,12 +120,16 @@ impl<T: Value> SourceNode<T> {
             guard.needs_notify = false;
             guard.watchers.retain(|s| s.alive.upgrade().is_some());
             let cbs: Vec<_> = guard.watchers.iter().map(|s| s.callback.clone()).collect();
-            let v = guard.value.clone();
+            // NOTE: copied out to call the watchers without the lock, so only
+            // when there are watchers to call.
+            let v = (!cbs.is_empty()).then(|| guard.value.clone());
             let children = guard.children.clone();
             (cbs, v, children)
         };
-        for cb in &cbs {
-            cb.lock().unwrap()(&v);
+        if let Some(v) = &v {
+            for cb in &cbs {
+                cb.lock().unwrap()(v);
+            }
         }
         for weak in &children {
             if let Some(child) = weak.upgrade() {
@@ -232,12 +236,16 @@ where
             guard.needs_notify = false;
             guard.watchers.retain(|s| s.alive.upgrade().is_some());
             let cbs: Vec<_> = guard.watchers.iter().map(|s| s.callback.clone()).collect();
-            let v = guard.cached.clone();
+            // NOTE: copied out to call the watchers without the lock, so only
+            // when there are watchers to call.
+            let v = (!cbs.is_empty()).then(|| guard.cached.clone());
             let children = guard.children.clone();
             (cbs, v, children)
         };
-        for cb in &cbs {
-            cb.lock().unwrap()(&v);
+        if let Some(v) = &v {
+            for cb in &cbs {
+                cb.lock().unwrap()(v);
+            }
         }
         for weak in &children {
             if let Some(child) = weak.upgrade() {
@@ -332,12 +340,16 @@ impl<T: MergeSources> Propagate for MergeNode<T> {
             guard.needs_notify = false;
             guard.watchers.retain(|s| s.alive.upgrade().is_some());
             let cbs: Vec<_> = guard.watchers.iter().map(|s| s.callback.clone()).collect();
-            let v = guard.cached.clone();
+            // NOTE: copied out to call the watchers without the lock, so only
+            // when there are watchers to call.
+            let v = (!cbs.is_empty()).then(|| guard.cached.clone());
             let children = guard.children.clone();
             (cbs, v, children)
         };
-        for cb in &cbs {
-            cb.lock().unwrap()(&v);
+        if let Some(v) = &v {
+            for cb in &cbs {
+                cb.lock().unwrap()(v);
+            }
         }
         for weak in &children {
             if let Some(child) = weak.upgrade() {

@@ -1,9 +1,10 @@
 //! Lenses: composable, bidirectional focus on one part of a larger value.
 //!
 //! A [`Lens<W>`] pairs a `view` from a whole `W` to one of its parts with a
-//! `set` that puts a new part back into the whole. [`Reader::zoom`](crate::Reader::zoom)
-//! uses `view` to derive a reader of the part; `set` is there for writable
-//! zooms (cursors), which a later iteration will add.
+//! `set` that puts a new part back into the whole, and a `take` that moves the
+//! part out of a whole it is given. [`Reader::zoom`](crate::Reader::zoom) uses
+//! `take` to derive a reader of the part; `set` is there for writable zooms
+//! (cursors), which a later iteration will add.
 //!
 //! The library provides:
 //!
@@ -14,12 +15,15 @@
 //!   of an enum variant. Its part is `Option<Payload>`, `None` when the whole
 //!   holds another variant.
 //! - [`GetSet`], built with [`getset`], a lens from a getter and a setter.
+//! - [`ArcLens`], built with [`arc`], any of these through an [`Arc`], for a
+//!   whole shared as `Arc<W>`.
 //!
 //! Lenses compose with [`LensExt::then`].
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use crate::Value;
 
@@ -40,6 +44,16 @@ pub trait Lens<W>: Send + Sync + 'static {
 
     /// Returns the focused part of `whole`.
     fn view(&self, whole: &W) -> Self::Part;
+
+    /// Returns the focused part of `whole`, moved out of it: the whole is given
+    /// up, so the part need not be copied. The same part as
+    /// [`view`](Lens::view).
+    ///
+    /// [`Reader::zoom`](crate::Reader::zoom) uses it on the copy of the whole
+    /// its node is handed. By default it views.
+    fn take(&self, whole: W) -> Self::Part {
+        self.view(&whole)
+    }
 
     /// Returns `whole` with its focused part replaced by `part`.
     fn set(&self, whole: W, part: Self::Part) -> W;
@@ -81,6 +95,10 @@ where
         self.inner.view(&self.outer.view(whole))
     }
 
+    fn take(&self, whole: W) -> Self::Part {
+        self.inner.take(self.outer.take(whole))
+    }
+
     fn set(&self, whole: W, part: Self::Part) -> W {
         let outer_part = self.outer.view(&whole);
         self.outer.set(whole, self.inner.set(outer_part, part))
@@ -96,11 +114,12 @@ where
 pub struct FieldLens<W, P> {
     get: fn(&W) -> &P,
     get_mut: fn(&mut W) -> &mut P,
+    take: fn(W) -> P,
 }
 
 impl<W, P> FieldLens<W, P> {
-    pub fn new(get: fn(&W) -> &P, get_mut: fn(&mut W) -> &mut P) -> Self {
-        Self { get, get_mut }
+    pub fn new(get: fn(&W) -> &P, get_mut: fn(&mut W) -> &mut P, take: fn(W) -> P) -> Self {
+        Self { get, get_mut, take }
     }
 }
 
@@ -117,6 +136,10 @@ impl<W: 'static, P: Value> Lens<W> for FieldLens<W, P> {
 
     fn view(&self, whole: &W) -> P {
         (self.get)(whole).clone()
+    }
+
+    fn take(&self, whole: W) -> P {
+        (self.take)(whole)
     }
 
     fn set(&self, mut whole: W, part: P) -> W {
@@ -149,6 +172,7 @@ macro_rules! field {
         $crate::lens::FieldLens::<$W, _>::new(
             |whole| &whole.$($field).+,
             |whole| &mut whole.$($field).+,
+            |whole| whole.$($field).+,
         )
     };
 }
@@ -164,6 +188,16 @@ pub trait Indexed<K> {
 
     /// Returns the element at `key` mutably, or `None` when there is none.
     fn at_mut(&mut self, key: &K) -> Option<&mut Self::Item>;
+
+    /// Returns the element at `key`, moved out of the container, which is
+    /// given up. By default it copies the element.
+    fn take(self, key: &K) -> Option<Self::Item>
+    where
+        Self: Sized,
+        Self::Item: Clone,
+    {
+        self.at(key).cloned()
+    }
 }
 
 impl<T> Indexed<usize> for Vec<T> {
@@ -175,6 +209,10 @@ impl<T> Indexed<usize> for Vec<T> {
 
     fn at_mut(&mut self, key: &usize) -> Option<&mut T> {
         self.get_mut(*key)
+    }
+
+    fn take(self, key: &usize) -> Option<T> {
+        self.into_iter().nth(*key)
     }
 }
 
@@ -188,6 +226,10 @@ impl<T> Indexed<usize> for Box<[T]> {
     fn at_mut(&mut self, key: &usize) -> Option<&mut T> {
         self.get_mut(*key)
     }
+
+    fn take(self, key: &usize) -> Option<T> {
+        self.into_vec().into_iter().nth(*key)
+    }
 }
 
 impl<T, const N: usize> Indexed<usize> for [T; N] {
@@ -199,6 +241,10 @@ impl<T, const N: usize> Indexed<usize> for [T; N] {
 
     fn at_mut(&mut self, key: &usize) -> Option<&mut T> {
         self.get_mut(*key)
+    }
+
+    fn take(self, key: &usize) -> Option<T> {
+        self.into_iter().nth(*key)
     }
 }
 
@@ -212,6 +258,10 @@ impl<T> Indexed<usize> for VecDeque<T> {
     fn at_mut(&mut self, key: &usize) -> Option<&mut T> {
         self.get_mut(*key)
     }
+
+    fn take(self, key: &usize) -> Option<T> {
+        self.into_iter().nth(*key)
+    }
 }
 
 impl<K: Eq + Hash, V, S: BuildHasher> Indexed<K> for HashMap<K, V, S> {
@@ -224,6 +274,10 @@ impl<K: Eq + Hash, V, S: BuildHasher> Indexed<K> for HashMap<K, V, S> {
     fn at_mut(&mut self, key: &K) -> Option<&mut V> {
         self.get_mut(key)
     }
+
+    fn take(mut self, key: &K) -> Option<V> {
+        self.remove(key)
+    }
 }
 
 impl<K: Ord, V> Indexed<K> for BTreeMap<K, V> {
@@ -235,6 +289,10 @@ impl<K: Ord, V> Indexed<K> for BTreeMap<K, V> {
 
     fn at_mut(&mut self, key: &K) -> Option<&mut V> {
         self.get_mut(key)
+    }
+
+    fn take(mut self, key: &K) -> Option<V> {
+        self.remove(key)
     }
 }
 
@@ -271,6 +329,10 @@ where
         whole.at(&self.key).cloned()
     }
 
+    fn take(&self, whole: W) -> Self::Part {
+        whole.take(&self.key)
+    }
+
     fn set(&self, mut whole: W, part: Self::Part) -> W {
         if let Some(part) = part
             && let Some(element) = whole.at_mut(&self.key)
@@ -292,11 +354,16 @@ where
 pub struct EnumLens<W, P> {
     get: fn(&W) -> Option<&P>,
     get_mut: fn(&mut W) -> Option<&mut P>,
+    take: fn(W) -> Option<P>,
 }
 
 impl<W, P> EnumLens<W, P> {
-    pub fn new(get: fn(&W) -> Option<&P>, get_mut: fn(&mut W) -> Option<&mut P>) -> Self {
-        Self { get, get_mut }
+    pub fn new(
+        get: fn(&W) -> Option<&P>,
+        get_mut: fn(&mut W) -> Option<&mut P>,
+        take: fn(W) -> Option<P>,
+    ) -> Self {
+        Self { get, get_mut, take }
     }
 }
 
@@ -313,6 +380,10 @@ impl<W: 'static, P: Value> Lens<W> for EnumLens<W, P> {
 
     fn view(&self, whole: &W) -> Option<P> {
         (self.get)(whole).cloned()
+    }
+
+    fn take(&self, whole: W) -> Option<P> {
+        (self.take)(whole)
     }
 
     fn set(&self, mut whole: W, part: Option<P>) -> W {
@@ -344,6 +415,11 @@ impl<W: 'static, P: Value> Lens<W> for EnumLens<W, P> {
 macro_rules! variant {
     ($V:path) => {
         $crate::lens::EnumLens::new(
+            |whole| match whole {
+                $V(payload) => Some(payload),
+                #[allow(unreachable_patterns)]
+                _ => None,
+            },
             |whole| match whole {
                 $V(payload) => Some(payload),
                 #[allow(unreachable_patterns)]
@@ -421,6 +497,64 @@ where
     }
 }
 
+// ── ArcLens ───────────────────────────────────────────────────────────────────
+
+/// A lens through an [`Arc`], built with [`arc`]: `inner` on the value the
+/// `Arc` shares.
+///
+/// A whole held as `Arc<W>` copies in one reference count, however large `W`
+/// is. [`field!`](crate::field) cannot see through one (an `Arc` gives no
+/// `&mut`), so this lifts a lens on `W` to `Arc<W>`. Setting copies the shared
+/// value on write, as `Arc::make_mut` does.
+#[derive(Clone, Copy)]
+pub struct ArcLens<L> {
+    inner: L,
+}
+
+/// Returns `inner` lifted to a whole shared as `Arc<W>`. See [`ArcLens`].
+///
+/// ```
+/// use std::sync::Arc;
+/// use uniflow::lens::Lens;
+///
+/// #[derive(Clone, PartialEq)]
+/// struct Person { age: u32 }
+///
+/// let age = uniflow::lens::arc(uniflow::field!(Person, age));
+/// let shared = Arc::new(Person { age: 33 });
+/// assert_eq!(age.view(&shared), 33);
+/// assert_eq!(age.set(shared.clone(), 34).age, 34);
+/// assert_eq!(shared.age, 33, "a set copies on write");
+/// ```
+pub fn arc<L>(inner: L) -> ArcLens<L> {
+    ArcLens { inner }
+}
+
+impl<W, L> Lens<Arc<W>> for ArcLens<L>
+where
+    W: Clone + Send + Sync + 'static,
+    L: Lens<W>,
+{
+    type Part = L::Part;
+
+    fn view(&self, whole: &Arc<W>) -> L::Part {
+        self.inner.view(whole)
+    }
+
+    /// Moves the part out when this is the only reference to the value, and
+    /// copies it out otherwise.
+    fn take(&self, whole: Arc<W>) -> L::Part {
+        match Arc::try_unwrap(whole) {
+            Ok(whole) => self.inner.take(whole),
+            Err(shared) => self.inner.view(&shared),
+        }
+    }
+
+    fn set(&self, whole: Arc<W>, part: L::Part) -> Arc<W> {
+        Arc::new(self.inner.set(Arc::unwrap_or_clone(whole), part))
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -456,13 +590,15 @@ mod tests {
         }
     }
 
-    /// Asserts the three lens laws for `lens` at `whole`, using parts `a` and `b`.
+    /// Asserts the three lens laws for `lens` at `whole`, using parts `a` and `b`,
+    /// and that taking the part gives what viewing it does.
     fn assert_lens_laws<W, L>(lens: &L, whole: W, a: L::Part, b: L::Part)
     where
         W: Clone + Debug + PartialEq,
         L: Lens<W>,
         L::Part: Debug,
     {
+        assert_eq!(lens.take(whole.clone()), lens.view(&whole), "take-view");
         assert_eq!(lens.view(&lens.set(whole.clone(), a.clone())), a, "set-get");
         assert_eq!(lens.set(whole.clone(), lens.view(&whole)), whole, "get-set");
         assert_eq!(
@@ -637,5 +773,71 @@ mod tests {
     fn then_obeys_laws() {
         let street = field!(Person, address).then(field!(Address, street));
         assert_lens_laws(&street, person(), "A".into(), "B".into());
+    }
+
+    // ── take ──────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn take_gives_what_view_does() {
+        let lens = field!(Person, address.street);
+        assert_eq!(lens.take(person()), lens.view(&person()));
+        assert_eq!(field!(Person, scores.1).take(person()), 2);
+        assert_eq!(variant!(Shape::Circle).take(Shape::Circle(1.0)), Some(1.0));
+        assert_eq!(variant!(Shape::Circle).take(Shape::Square(1.0)), None);
+        assert_eq!(at(1).take(vec![10, 20]), Some(20));
+        assert_eq!(at(2).take(vec![10, 20]), None);
+        assert_eq!(at(1).take(Box::from([10, 20])), Some(20));
+        assert_eq!(at(1).take([10, 20]), Some(20));
+        assert_eq!(at(1).take(VecDeque::from([10, 20])), Some(20));
+        assert_eq!(at("a").take(HashMap::from([("a", 1)])), Some(1));
+        assert_eq!(at("a").take(BTreeMap::from([("a", 1)])), Some(1));
+        let composed = field!(Person, address).then(field!(Address, street));
+        assert_eq!(composed.take(person()), "Mega");
+    }
+
+    #[test]
+    fn take_moves_a_field_out_without_copying_it() {
+        /// Panics on a copy.
+        #[derive(Debug, PartialEq)]
+        struct NoCopy(u32);
+
+        impl Clone for NoCopy {
+            fn clone(&self) -> Self {
+                panic!("copied")
+            }
+        }
+
+        #[derive(Clone, Debug, PartialEq)]
+        struct Holder {
+            part: NoCopy,
+        }
+
+        let lens = field!(Holder, part);
+        assert_eq!(lens.take(Holder { part: NoCopy(7) }), NoCopy(7));
+    }
+
+    // ── ArcLens ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn arc_lens_sees_through_the_arc() {
+        let lens = arc(field!(Person, address.street));
+        let shared = Arc::new(person());
+        assert_eq!(lens.view(&shared), "Mega");
+        assert_eq!(lens.take(shared.clone()), "Mega", "shared: copied out");
+        assert_eq!(lens.take(shared), "Mega", "unique: moved out");
+    }
+
+    #[test]
+    fn arc_lens_sets_by_copy_on_write() {
+        let lens = arc(field!(Person, age));
+        let shared = Arc::new(person());
+        let older = lens.set(shared.clone(), 34);
+        assert_eq!(older.age, 34);
+        assert_eq!(shared.age, 33, "the other holder keeps its value");
+    }
+
+    #[test]
+    fn arc_lens_obeys_laws() {
+        assert_lens_laws(&arc(field!(Person, age)), Arc::new(person()), 1, 2);
     }
 }

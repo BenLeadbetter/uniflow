@@ -222,12 +222,15 @@ A lens is a bidirectional focus on one part of a larger value, modelled on
 pub trait Lens<W>: Send + Sync + 'static {
     type Part: Value;
     fn view(&self, whole: &W) -> Self::Part;
+    fn take(&self, whole: W) -> Self::Part { self.view(&whole) }
     fn set(&self, whole: W, part: Self::Part) -> W;
 }
 ```
 
 `reader.zoom(lens)` derives a `Reader<L::Part>` that notifies only when the focused
-part changes. The library provides:
+part changes. Its node is handed its own copy of the whole, and `take` moves the part
+out of that copy rather than copying it a second time, as a lager node moves each
+value it computes into itself. The library provides:
 
 | Lens                 | Built with                       | Part           | Focus                                                                                                 |
 | -------------------- | -------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------- |
@@ -235,6 +238,7 @@ part changes. The library provides:
 | `IndexLens<K>`       | `lens::at(key)`                  | `Option<Item>` | An element of an `Indexed` container (`Vec`, `[T; N]`, `Box<[T]>`, `VecDeque`, `HashMap`, `BTreeMap`) |
 | `EnumLens<W, P>`     | `variant!(Shape::Circle)`        | `Option<P>`    | The payload of a single-field tuple variant                                                           |
 | `GetSet<W, P, G, S>` | `lens::getset(get, set)`         | `P`            | Anything a getter and setter can describe                                                             |
+| `ArcLens<L>`         | `lens::arc(lens)`                | `L::Part`      | Any of these through an `Arc<W>`, setting by copy on write                                            |
 
 Lenses compose with `LensExt::then`, and `LensExt::over` applies a function to the
 focused part. Partial lenses (`IndexLens`, `EnumLens`) never insert, remove or switch

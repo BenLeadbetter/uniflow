@@ -32,9 +32,11 @@ impl<T: Value> Reader<T> {
     ///
     /// The zoomed reader only notifies its watchers when the focused part changes.
     pub fn zoom<L: Lens<T>>(&self, lens: L) -> Reader<L::Part> {
-        // NOTE: a read-only zoom is a map of the lens's view, so it reuses `DerivedNode`.
-        // A writable zoom (cursor) will need its own node, which writes back through `Lens::set`.
-        self.map(move |whole| lens.view(&whole))
+        // NOTE: a read-only zoom is a map of the lens, so it reuses `DerivedNode`.
+        // The node is handed its own copy of the whole, so the lens takes the
+        // part out of it rather than copying it again. A writable zoom (cursor)
+        // will need its own node, which writes back through `Lens::set`.
+        self.map(move |whole| lens.take(whole))
     }
 }
 
@@ -279,6 +281,58 @@ mod tests {
             ..source.get()
         });
         assert_eq!(second_tag.get(), Some("mega".into()));
+    }
+
+    /// A part that counts its copies. Equal by its value alone.
+    #[derive(Debug)]
+    struct Counted {
+        value: u32,
+        copies: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Clone for Counted {
+        fn clone(&self) -> Self {
+            self.copies
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Counted {
+                value: self.value,
+                copies: self.copies.clone(),
+            }
+        }
+    }
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            self.value == other.value
+        }
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Holder {
+        part: Counted,
+    }
+
+    #[test]
+    fn zoom_copies_the_whole_once_and_moves_the_part_out() {
+        use std::sync::atomic::Ordering;
+
+        let copies = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let holder = |value| Holder {
+            part: Counted {
+                value,
+                copies: copies.clone(),
+            },
+        };
+        let (source, reader) = source_reader(holder(1));
+        let set = |value| {
+            let before = copies.load(Ordering::Relaxed);
+            source.set(holder(value));
+            copies.load(Ordering::Relaxed) - before
+        };
+        assert_eq!(set(2), 0, "nothing watches, so nothing is copied");
+        let part = reader.zoom(crate::field!(Holder, part));
+        assert_eq!(set(3), 1, "the node's copy of the whole, and no more");
+        assert_eq!(part.get().value, 3);
     }
 
     #[test]
