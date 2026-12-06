@@ -6,6 +6,17 @@
 # not one: git already strips it from messages, and a fixer that reports a change
 # aborts the commit.
 default_stages: [pre-commit]
+# pre-commit.ci (https://pre-commit.ci) runs the commit-time hooks on every pull request
+# and pushes a commit with any fixes. See CONTRIBUTING.md.
+# NOTE: the messages are Conventional Commits, as the commit-msg hook can't check the
+# commits pre-commit.ci makes. Their types keep them out of the changelog.
+ci:
+  autofix_commit_msg: 'style: apply pre-commit fixes [pre-commit.ci]'
+  autoupdate_commit_msg: 'chore: pre-commit autoupdate [pre-commit.ci]'
+  autoupdate_schedule: monthly
+  # NOTE: the Rust workflow already checks the formatting, and pre-commit.ci would
+  # otherwise have to install a Rust toolchain for the hook.
+  skip: [cargo-fmt]
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0

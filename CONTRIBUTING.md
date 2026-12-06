@@ -72,6 +72,11 @@ request. It runs `cargo test` on the latest Ubuntu, macOS and Windows runners, a
 `cargo fmt` and `cargo clippy` (with warnings as errors) on Ubuntu. `just test` and
 `just lint` run the same checks locally.
 
+[pre-commit.ci](https://pre-commit.ci) runs the commit-time hooks over every pull request,
+except `cargo fmt`, which the Rust workflow covers. When a hook changes something, it
+pushes a `style:` commit with the fixes to the pull request's branch. Once a month it also
+opens a pull request that updates the hooks' versions.
+
 ## Changelog
 
 [CHANGELOG.md](CHANGELOG.md) is generated from the commit messages by
