@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0](https://github.com/BenLeadbetter/uniflow/compare/0.4.0...0.5.0) - 2026-12-06
+
+### Features
+
+- Lens-based reader zoom by @BenLeadbetter in [#1](https://github.com/BenLeadbetter/uniflow/pull/1)
+
+### Bug Fixes
+
+- Clippy complex type warning by @BenLeadbetter
+
 ## [0.4.0](https://github.com/BenLeadbetter/uniflow/compare/0.3.2...0.4.0) - 2026-07-20
 
 ### Features
