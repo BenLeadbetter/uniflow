@@ -83,26 +83,23 @@
               })
               # Runs the development commands in the justfile.
               pkgs.just
-              # Manages the Python environment for the git hooks (pyproject.toml).
-              pkgs.uv
-              pkgs.python3
+              # Runs the git hooks in .pre-commit-config.yaml. NOTE: built without its
+              # tests, which need a toolchain for every hook language. The binary cache
+              # often lacks pre-commit on aarch64-darwin, and building it as packaged
+              # builds .NET from source.
+              (pkgs.pre-commit.overridePythonAttrs {
+                doCheck = false;
+                # NOTE: pytest runs in a phase of its own, which doCheck doesn't skip.
+                dontUsePytestCheck = true;
+                # NOTE: only points the tests at .NET.
+                env = { };
+              })
               # Generates CHANGELOG.md (cliff.toml); `update-changelog` wraps it.
               pkgs.git-cliff
               updateChangelog
             ];
 
-            # NOTE: uv uses the Nix-provided Python rather than downloading its own,
-            # so the whole toolchain stays pinned by flake.lock.
-            env = {
-              UV_PYTHON = "${pkgs.python3}/bin/python3";
-              UV_PYTHON_DOWNLOADS = "never";
-            };
-
             shellHook = ''
-              # Create or update .venv from uv.lock, and put its tools (pre-commit) on PATH.
-              uv sync --frozen --quiet
-              export PATH="$PWD/.venv/bin:$PATH"
-
               # Use the repo's commit message template. NOTE: only when none is set
               # for this clone, so a personal template set with `git config --local` wins.
               git config --local --get commit.template >/dev/null \

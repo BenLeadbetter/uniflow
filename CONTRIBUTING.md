@@ -7,8 +7,8 @@ done and what is planned.
 
 The repo has a Nix flake whose dev shell has everything you need: the stable Rust
 toolchain (with `rust-src` and `rust-analyzer`), [`just`](https://github.com/casey/just),
-and [uv](https://docs.astral.sh/uv/) with Python for the git hooks. On entry, the shell runs
-`uv sync` to build `.venv/` from `uv.lock` and puts its tools on `PATH`.
+[pre-commit](https://pre-commit.com) for the git hooks and
+[git-cliff](https://git-cliff.org) for the changelog, all pinned by `flake.lock`.
 
 ```sh
 nix develop
@@ -26,7 +26,7 @@ shell so entering the directory stays fast. Put any personal settings in `.envrc
 which git ignores.
 
 You don't need Nix. A stable Rust toolchain and `just` are enough to build and test. For
-the hooks, also install uv and run `uv sync`, then `source .venv/bin/activate`.
+the hooks, also install pre-commit (`brew install pre-commit`).
 
 `just` with no arguments lists the development commands.
 
