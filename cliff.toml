@@ -1,0 +1,102 @@
+# git-cliff ~ configuration file
+# https://git-cliff.org/docs/configuration
+#
+# Based on git-cliff's `github-keepachangelog` template. `update-changelog <version>`
+# (in the Nix dev shell) prepends a new release to CHANGELOG.md.
+
+[remote.github]
+owner = "BenLeadbetter"
+repo = "uniflow"
+# NOTE: the token is read from GITHUB_TOKEN; it is optional but avoids rate limits.
+
+[changelog]
+# A Tera template to be rendered as the changelog's header.
+# See https://keats.github.io/tera/#getting-started
+header = """
+# Changelog\n
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).\n
+"""
+# A Tera template to be rendered for each release in the changelog.
+# NOTE: the compare link lives in the release heading rather than in a footer, because
+# `--prepend` does not re-render the footer and its links would go stale.
+body = """
+{%- macro remote_url() -%}
+  https://github.com/{{ remote.github.owner }}/{{ remote.github.repo }}
+{%- endmacro -%}
+
+{% if version -%}
+    {% if previous.version -%}
+        ## [{{ version }}]({{ self::remote_url() }}/compare/{{ previous.version }}...{{ version }}) - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% else -%}
+        ## [{{ version }}]({{ self::remote_url() }}/releases/tag/{{ version }}) - {{ timestamp | date(format="%Y-%m-%d") }}
+    {% endif -%}
+{% else -%}
+    ## [Unreleased]
+{% endif -%}
+
+{% for group, commits in commits | group_by(attribute="group") %}
+    ### {{ group | striptags | trim | upper_first }}
+    {%- for commit in commits %}
+        - {% if commit.scope %}**{{ commit.scope }}:** {% endif %}\
+            {{ commit.message | split(pat="\n") | first | upper_first | trim }}\
+            {% if commit.remote.username %} by @{{ commit.remote.username }}{%- endif -%}
+            {% if commit.remote.pr_number %} in \
+            [#{{ commit.remote.pr_number }}]({{ self::remote_url() }}/pull/{{ commit.remote.pr_number }}) \
+            {%- endif -%}
+    {% endfor %}
+{% endfor %}
+
+{#- NOTE: commits whose email is not linked to a GitHub account have no username. -#}
+{%- set new_contributors = github.contributors
+    | filter(attribute="is_first_time", value=true)
+    | filter(attribute="username") -%}
+
+{%- if new_contributors | length != 0 %}
+    ### New Contributors
+{%- endif -%}
+
+{% for contributor in new_contributors %}
+  * @{{ contributor.username }} made their first contribution
+    {%- if contributor.pr_number %} in \
+      [#{{ contributor.pr_number }}]({{ self::remote_url() }}/pull/{{ contributor.pr_number }}) \
+    {%- endif %}
+{%- endfor %}\n
+
+{%- if new_contributors | length != 0 %}{% raw %}\n{% endraw -%}{% endif %}
+
+"""
+# Remove leading and trailing whitespaces from the changelog's body.
+trim = true
+
+[git]
+# Parse commits according to the conventional commits specification.
+# See https://www.conventionalcommits.org
+conventional_commits = true
+# Exclude commits that do not match the conventional commits specification (e.g. `fixup!`).
+filter_unconventional = true
+# An array of regex based parsers to modify commit messages prior to further processing.
+commit_preprocessors = [
+    # Remove issue numbers.
+    { pattern = '\((\w+\s)?#([0-9]+)\)', replace = "" },
+]
+# Assigns commits to groups; the HTML comments order the groups and are stripped on render.
+# NOTE: every other commit type is skipped.
+commit_parsers = [
+    { message = "^feat", group = "<!-- 0 -->Features" },
+    { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+    { message = "^perf", group = "<!-- 2 -->Performance" },
+    { message = "^doc", group = "<!-- 3 -->Documentation" },
+    { message = ".*", skip = true },
+]
+# Exclude commits that are not matched by any commit parser.
+filter_commits = true
+# Release tags have no `v` prefix, e.g. `0.4.0`.
+tag_pattern = "[0-9].*"
+# Order releases topologically instead of chronologically.
+topo_order = false
+# Order of commits in each group/release within the changelog.
+# Allowed values: newest, oldest
+sort_commits = "oldest"

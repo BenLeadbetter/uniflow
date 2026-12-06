@@ -71,3 +71,20 @@ whole repo, and `just uninstall-hooks` removes them.
 request. It runs `cargo test` on the latest Ubuntu, macOS and Windows runners, and checks
 `cargo fmt` and `cargo clippy` (with warnings as errors) on Ubuntu. `just test` and
 `just lint` run the same checks locally.
+
+## Changelog
+
+[CHANGELOG.md](CHANGELOG.md) is generated from the commit messages by
+[git-cliff](https://git-cliff.org), configured in [cliff.toml](cliff.toml). It lists
+`feat`, `fix`, `perf` and `docs` commits, grouped by release, plus each release's new
+contributors. Other commit types are left out, so pick the type with the changelog in
+mind.
+
+Before tagging a release, run `update-changelog <version>` in the Nix dev shell (for
+example `update-changelog 0.5.0`). It adds the commits since the last tag to the top of
+the changelog as that version. It doesn't create the tag or change `Cargo.toml`. Review
+the result and commit it with the version bump. Release tags have no `v` prefix.
+
+git-cliff asks the GitHub API for usernames and first-time contributors. That works
+without a token but is rate limited, so `update-changelog` uses `GITHUB_TOKEN` (set it in
+`.envrc.local`, say) or, failing that, the token of a logged-in `gh` CLI.
